@@ -22,7 +22,12 @@
 //  ---------------------------------------------------------------------------
 //
 
+import CryptoKit
 import Foundation
+import Security
+#if canImport(LocalAuthentication) && !os(tvOS)
+import LocalAuthentication
+#endif
 
 public protocol SignerProtocol {
     var algorithm: SignatureAlgorithm { get }
@@ -43,7 +48,7 @@ public struct Signer {
     /// - Parameters:
     ///   - signatureAlgorithm: The desired `SignatureAlgorithm`.
     ///   - key: The key used to compute the JWS's signature or message authentication code (MAC).
-    ///     Currently supported key types are: `SecKey` and `Data`.
+    ///     ML-DSA-87 accepts a CryptoKit private key. Other algorithms accept `SecKey` or `Data`.
     ///     - For _digital signature algorithms_ it is the sender's private key (`SecKey`)
     ///       with which the JWS should be signed.
     ///     - For _MAC algorithms_ it is the secret symmetric key (`Data`)
@@ -69,6 +74,17 @@ public struct Signer {
             }
             // swiftlint:disable:next force_cast
             self.signer = ECSigner(algorithm: signatureAlgorithm, privateKey: key as! ECSigner.KeyType)
+        case .MLDSA87:
+            guard #available(iOS 26.0, macOS 26.0, watchOS 26.0, tvOS 26.0, visionOS 26.0, *) else {
+                return nil
+            }
+            if let privateKey = key as? SecureEnclave.MLDSA87.PrivateKey {
+                self.signer = MLDSA87Signer { try privateKey.signature(for: $0) }
+            } else if let privateKey = key as? MLDSA87.PrivateKey {
+                self.signer = MLDSA87Signer { try privateKey.signature(for: $0) }
+            } else {
+                return nil
+            }
         }
     }
 
@@ -93,6 +109,26 @@ public struct Signer {
         }
 
         return try signer.sign(signingInput)
+    }
+}
+
+private struct MLDSA87Signer: SignerProtocol {
+    let algorithm = SignatureAlgorithm.MLDSA87
+    let signInput: (Data) throws -> Data
+
+    func sign(_ signingInput: Data) throws -> Data {
+        #if canImport(LocalAuthentication) && !os(tvOS)
+        do {
+            return try signInput(signingInput)
+        } catch let error as LAError {
+            throw JOSESwiftError.localAuthenticationFailed(errorCode: error.errorCode)
+        } catch let error as NSError where error.domain == NSOSStatusErrorDomain
+            && error.code == Int(errSecUserCanceled) {
+            throw JOSESwiftError.localAuthenticationFailed(errorCode: LAError.Code.userCancel.rawValue)
+        }
+        #else
+        return try signInput(signingInput)
+        #endif
     }
 }
 

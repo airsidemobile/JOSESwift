@@ -22,6 +22,7 @@
 //  ---------------------------------------------------------------------------
 //
 
+import CryptoKit
 import Foundation
 
 public protocol VerifierProtocol {
@@ -45,7 +46,7 @@ public struct Verifier {
     /// - Parameters:
     ///   - signatureAlgorithm: The desired `SignatureAlgorithm`.
     ///   - key: The key used to verify the JWS's signature or message authentication code (MAC).
-    ///     Currently supported key types are: `SecKey` and `Data`.
+    ///     ML-DSA-87 accepts a CryptoKit public key. Other algorithms accept `SecKey` or `Data`.
     ///     - For _digital signature algorithms_ it is the sender's public key (`SecKey`)
     ///       with which the JWS signature should be verified.
     ///     - For _MAC algorithms_ it is the secret symmetric key (`Data`)
@@ -70,6 +71,12 @@ public struct Verifier {
                 return nil
             }
             self.verifier = ECVerifier(algorithm: signatureAlgorithm, publicKey: key as! ECVerifier.KeyType)
+        case .MLDSA87:
+            guard #available(iOS 26.0, macOS 26.0, watchOS 26.0, tvOS 26.0, visionOS 26.0, *),
+                  let publicKey = key as? MLDSA87.PublicKey else {
+                return nil
+            }
+            self.verifier = MLDSA87Verifier(publicKey: publicKey)
         }
     }
 
@@ -94,5 +101,15 @@ public struct Verifier {
         }
 
         return try verifier.verify(signingInput, against: signature)
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, watchOS 26.0, tvOS 26.0, visionOS 26.0, *)
+private struct MLDSA87Verifier: VerifierProtocol {
+    let algorithm = SignatureAlgorithm.MLDSA87
+    let publicKey: MLDSA87.PublicKey
+
+    func verify(_ signingInput: Data, against signature: Data) throws -> Bool {
+        publicKey.isValidSignature(signature, for: signingInput)
     }
 }
