@@ -60,6 +60,8 @@ public struct JWS {
 
         do {
             self.signature = try signer.sign(header: header, payload: payload)
+        } catch JOSESwiftError.localAuthenticationFailed(let errorCode) {
+            throw JOSESwiftError.localAuthenticationFailed(errorCode: errorCode)
         } catch {
             if let ecError = error as? ECError {
                 switch ecError {
